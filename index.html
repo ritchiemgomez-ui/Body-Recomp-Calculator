@@ -89,11 +89,12 @@ ul.l{margin:0;padding-left:18px}ul.l li{margin:4px 0}
 </style>
 <section class="view" id="todayx">
   <div class="box"><h3>Morning weight</h3>
-    <div class="wrow"><label><span class="lab">kg, after the toilet, before food</span><input id="wIn" type="number" inputmode="decimal" step="0.1" min="40" max="200" placeholder="e.g. 96.4"></label><button id="wSave">Save</button></div>
+    <div class="wrow"><label><span class="lab">kg, after the toilet, before food</span><input id="wIn" type="text" inputmode="decimal" autocomplete="off" pattern="[0-9]*[.,]?[0-9]*" placeholder="e.g. 96.4"></label><button id="wSave">Save</button></div>
+    <p id="wErr" class="small" style="color:var(--acc);margin:6px 0 0" role="alert"></p>
     <div id="verdict"></div>
     <div class="grid2">
       <button class="tog" id="pTog" style="grid-column:1/-1" aria-pressed="false"><span>Protein target</span> <span id="pTxt">—</span></button>
-      <label><span class="lab">Waist at navel, cm</span><input id="waistIn" type="number" inputmode="decimal" step="0.5" placeholder="every 2 weeks"></label>
+      <label><span class="lab">Waist at navel, cm</span><input id="waistIn" type="text" inputmode="decimal" autocomplete="off" placeholder="every 2 weeks"></label>
       <label><span class="lab">Note</span><input id="noteIn" type="text" placeholder="sleep, energy, pain…"></label>
     </div>
   </div>
@@ -383,14 +384,18 @@ function renderToday(){
   $('fuel').innerHTML=`<h3>Fuel for phase ${p.p+1}</h3><div class="mac"><div><b>${esc(ph.mac[0])}</b><span>kcal</span></div><div><b>${esc(ph.mac[1])}</b><span>protein</span></div><div><b>${esc(ph.mac[2])}</b><span>fat</span></div><div><b>${esc(ph.mac[3])}</b><span>carbs</span></div></div>
   <h3 style="margin-top:14px">Food tips</h3><ul class="l">${FOOD[p.p].tips.slice(0,3).map(x=>`<li>${esc(x)}</li>`).join('')}</ul><h3 style="margin-top:14px">Cardio</h3><ul class="l">${ph.cardio.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`;
 }
-$('wSave').onclick=()=>{const v=parseFloat($('wIn').value);if(!(v>40&&v<200)){$('wIn').focus();return}patch(cur,{w:Math.round(v*10)/10});showSheet(cur)};
+const num=x=>{const t=String(x??'').trim().replace(/\s/g,'').replace(',','.');return /^\d+(\.\d+)?\.?$/.test(t)?parseFloat(t):NaN};
+let wBusy=false;
+$('wSave').onclick=()=>{const v=num($('wIn').value);$('wErr').textContent='';
+  if(!(v>40&&v<200)){$('wErr').textContent='Enter your weight in kg, like 96.4 or 96,4.';$('wIn').focus();return}
+  const r=Math.round(v*10)/10;if((L[cur]||{}).w!==r)patch(cur,{w:r});if(!wBusy){wBusy=true;showSheet(cur);setTimeout(()=>wBusy=false,800)}};
 $('wIn').addEventListener('keydown',e=>{if(e.key==='Enter')$('wSave').click()});
 $('pTog').onclick=()=>patch(cur,{pr:(L[cur]||{}).pr?null:1});
-const FIELDS={waistIn:['wa',v=>v?parseFloat(v):null],noteIn:['n',v=>v.slice(0,300)||null]};
+const FIELDS={waistIn:['wa',v=>{const n=num(v);return n>0?Math.round(n*10)/10:null}],noteIn:['n',v=>v.slice(0,300)||null]};
 const deb={};
 function commit(id){clearTimeout(deb[id]);delete deb[id];const[k,fn]=FIELDS[id],v=fn($(id).value),old=(L[cur]||{})[k];if((v??null)===(old??null))return;patch(cur,{[k]:v})}
 for(const id in FIELDS){$(id).addEventListener('input',()=>{clearTimeout(deb[id]);deb[id]=setTimeout(()=>commit(id),800)});$(id).addEventListener('change',()=>commit(id))}
-$('wIn').addEventListener('change',()=>{const v=parseFloat($('wIn').value);if(v>40&&v<200&&(L[cur]||{}).w!==Math.round(v*10)/10)$('wSave').click()});
+$('wIn').addEventListener('change',()=>{const v=num($('wIn').value);if(v>40&&v<200&&(L[cur]||{}).w!==Math.round(v*10)/10)$('wSave').click()});
 addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')for(const id in deb)commit(id)});
 addEventListener('pagehide',()=>{for(const id in deb)commit(id)});
 
