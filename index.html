@@ -208,6 +208,12 @@ table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:8px 4px;b
   <div class="box"><h3>Coach</h3><div id="wCoach"></div></div>
   <div class="big" id="wBig"></div>
   <style>
+.fg .fck{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:12px}.fg .fck div{background:rgba(28,28,26,.08);border-radius:12px;padding:8px 10px;font-weight:700;font-size:16px}.fg .fck span{display:block;font-size:12px;font-weight:500;color:rgba(28,28,26,.65)}
+  .fg{background:var(--tan);color:#1C1C1A;border-radius:18px;padding:14px 16px;margin:8px 0 10px}.fg .lab{color:rgba(28,28,26,.65)}.fg b{display:block;font-family:Anton,Impact,sans-serif;font-weight:400;font-size:clamp(24px,7vw,32px);line-height:1.1;text-transform:uppercase;margin:4px 0}.fg p{margin:0;font-size:15px;color:rgba(28,28,26,.8)}
+  .cf{display:inline-block;margin-top:10px;font-size:12px;font-weight:700;border-radius:20px;padding:4px 10px;background:#1C1C1A;color:var(--cream)}.cfHigh{background:var(--grn);color:#fff}.cfLow{background:var(--acc);color:#1C1C1A}
+  .gsel{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.gsel button{background:var(--soft);color:var(--ink);min-height:52px;padding:4px 6px;font-size:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.15}.gsel button small{font-size:12px;color:var(--mute);font-weight:500}.gsel button.on{background:var(--cream);color:#1C1C1A}.gsel button.on small{color:rgba(28,28,26,.7)}
+  .gcus{display:flex;flex-direction:column;gap:2px}.gcus .lab{font-size:12px}.gcus input{min-height:36px;padding:6px 8px;text-align:center}
+  .wif{margin-top:12px;background:var(--soft);border-radius:14px;padding:12px 14px}.wifh{display:flex;justify-content:space-between;align-items:baseline;gap:8px}.wifh b{font-size:15px}.wif input{width:100%;padding:0;min-height:40px;border:0;background:none;accent-color:var(--acc)}.wifs{display:flex;justify-content:space-between;font-size:12px;color:var(--mute)}
   .fc h3{margin-bottom:4px}.pace{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;margin:12px 0 4px}
   .pace input{padding:0;min-height:44px;accent-color:var(--acc);border:0;background:none}
   .pace b{font-family:Anton,Impact,sans-serif;font-weight:400;font-size:26px}
@@ -227,7 +233,7 @@ table{width:100%;border-collapse:collapse;font-size:15px}td,th{padding:8px 4px;b
   <div class="box fc" id="fc"></div>
   <div class="box"><div class="seg" id="rng" style="margin:0 0 8px" role="group" aria-label="Chart range"><button data-r="30" class="on" aria-label="1 month">1M</button><button data-r="91" aria-label="3 months">3M</button><button data-r="182" aria-label="6 months">6M</button><button data-r="365" aria-label="Whole year">1Y</button></div>
     <svg class="ch" id="chart" role="img" aria-label="Weight chart against plan"></svg>
-    <div class="leg"><span><i style="background:var(--acc)"></i>7-day average</span><span><i style="background:var(--mute);height:2px"></i>Plan target</span><span><i style="background:var(--ink);height:6px;width:6px;border-radius:50%"></i>Daily weigh-in</span><span><i style="background:var(--grn)"></i>Your forecast</span></div>
+    <div class="leg"><span><i style="background:var(--acc)"></i>Your weigh-ins</span><span><i style="background:var(--grn)"></i>Forecast</span><span><i style="background:var(--grn);opacity:.3;height:10px"></i>Likely range</span><span><i style="background:var(--mute);height:2px"></i>Plan</span></div>
   </div>
   <div class="box" id="brBox"></div>
   <div class="box"><h3>Milestones</h3><div class="mile" id="miles"></div></div>
@@ -728,57 +734,96 @@ function renderWeight(){
 }
 
 // ---------- forecast ----------
+// Energy-balance model: starts from your real rate of loss (or the plan's, until there is enough data),
+// then simulates day by day. The deficit shrinks as you get lighter (about 22 kcal a day per kg lost),
+// grows when the plan lowers calories, and drops to zero on diet-break days. 1 kg of body fat ≈ 7,700 kcal.
 const HT=1.70,BMI=w=>w/(HT*HT),atBMI=b=>Math.round(b*HT*HT*10)/10;
 const MS=[{k:atBMI(30),t:'Out of obese range',s:'BMI under 30'},{k:GOAL18,t:'~18% body fat goal',s:'BMI '+BMI(GOAL18).toFixed(1)},{k:atBMI(25),t:'BMI 25',s:'Healthy BMI range'}];
 const planDate=k=>{let d=FIRST;for(let i=0;i<420;i++){if(tgt(d)<=k+1e-6)return d;d=add(d,1)}return add(FIRST,419)};
-function trend(){ // kg per week from last 28 days, least squares
-  const all=wts();if(!all.length)return null;const last=all[all.length-1].d,pts=all.filter(r=>r.d>add(last,-28));
-  if(pts.length<5)return {rate:null,n:pts.length,span:0};
-  const xs=pts.map(r=>(pd(r.d)-pd(last))/864e5),ys=pts.map(r=>r.w),mx=xs.reduce((a,b)=>a+b)/xs.length,my=ys.reduce((a,b)=>a+b)/ys.length;
-  let nu=0,de=0;xs.forEach((x,i)=>{nu+=(x-mx)*(ys[i]-my);de+=(x-mx)**2});
-  const span=-xs[0];return {rate:de?-nu/de*7:null,n:pts.length,span};
+const KPK=7700,ADAPT=22,MAINT=2500;
+const kcalOn=d=>{const p=byDate[d]||byDate[d<FIRST?FIRST:LAST];return isBrk(d)?MAINT:parseInt(String(D.ph[p.p].mac[0]).replace(/[^0-9]/g,''),10)};
+// clean weigh-ins: drop obvious typos (more than 2.5 kg from the local median)
+const DN=d=>Math.round(pd(d)/864e5);
+function cleanW(){const all=wts().map(r=>({d:r.d,w:r.w,t:DN(r.d)}));let a=0,b=0;return all.filter((r,i)=>{while(all[a].t<r.t-4)a++;while(b<all.length-1&&all[b+1].t<=r.t+4)b++;if(b-a<2)return true;const nb=all.slice(a,b+1).map(x=>x.w).sort((x,y)=>x-y);return Math.abs(r.w-nb[nb.length>>1])<=2.5})}
+// smoothed trend at a date: local linear fit, Gaussian weights (sigma 3 days). Passes through the middle of the dots, with no lag.
+function smoothAt(pts,d,sig){sig=sig||3;let sw=0,sx=0,sy=0,sxx=0,sxy=0;const t=DN(d),lo=t-sig*3;
+  let i0=0,i1=pts.length;while(i0<i1){const m=(i0+i1)>>1;if(pts[m].t<lo)i0=m+1;else i1=m}
+  for(let i=i0;i<pts.length&&pts[i].t<=t+sig*3;i++){const r=pts[i],x=r.t-t;const w=Math.exp(-(x*x)/(2*sig*sig));sw+=w;sx+=w*x;sy+=w*r.w;sxx+=w*x*x;sxy+=w*x*r.w}
+  if(!sw)return null;const den=sw*sxx-sx*sx;if(Math.abs(den)<1e-9)return sy/sw;const b=(sw*sxy-sx*sy)/den;return (sy-b*sx)/sw}
+// rate of loss (kg/week) from the last 28 days, recent days weighted more; with its standard error
+function rateFit(pts){if(pts.length<2)return null;const last=pts[pts.length-1].d;let use=pts.filter(r=>r.d>add(last,-28));
+  if(add(FIRST,7)<last&&use.filter(r=>r.d>=add(FIRST,7)).length>=5)use=use.filter(r=>r.d>=add(FIRST,7)); // skip week-1 water loss when possible
+  if(use.length<2)return null;const xs=use.map(r=>(pd(r.d)-pd(last))/864e5),ys=use.map(r=>r.w),ws=xs.map(x=>Math.pow(.5,-x/14));
+  let sw=0,sx=0,sy=0;xs.forEach((x,i)=>{sw+=ws[i];sx+=ws[i]*x;sy+=ws[i]*ys[i]});const mx=sx/sw,my=sy/sw;let sxx=0,sxy=0;xs.forEach((x,i)=>{sxx+=ws[i]*(x-mx)**2;sxy+=ws[i]*(x-mx)*(ys[i]-my)});
+  if(sxx<1e-9)return null;const b=sxy/sxx;let rss=0;xs.forEach((x,i)=>{rss+=ws[i]*(ys[i]-(my+b*(x-mx)))**2});const n=use.length,se=n>2?Math.sqrt(rss/sw*n/(n-2)/(sxx/sw*n)):Infinity;
+  return {rate:-b*7,se:se*7,n,span:-xs[0]}}
+function simulate(w0,t0,D0,extra,stopAt){const out=[{d:t0,w:w0}],k0=kcalOn(t0);let w=w0,d=t0,stall=false;
+  for(let i=1;i<=1100;i++){d=add(d,1);const D=isBrk(d)?0:Math.max(0,D0+(k0-kcalOn(d))-ADAPT*(w0-w)-extra);if(D<=0&&!isBrk(d))stall=true;w-=D/KPK;if(i%3===0||w<=stopAt)out.push({d,w});if(w<=stopAt)break}
+  return {path:out,end:w,stall}}
+const tgtX=d=>d<=LAST?tgt(d):tgt(LAST)-0.43*(pd(d)-pd(LAST))/864e5/7;
+function planPath(w0,t0,speed,extra,stopAt){const p=w0>=tgt(FIRST)?FIRST:planDate(Math.max(72,w0)),base=tgtX(p),out=[{d:t0,w:w0}];let w=w0;
+  for(let i=1;i<=1100;i++){const d=add(t0,i),x=i*speed,pi=Math.floor(x),pf=x-pi,v=tgtX(add(p,pi))*(1-pf)+tgtX(add(p,pi+1))*pf;w=w0-(base-v)+extra*i/KPK;if(i%3===0||w<=stopAt)out.push({d,w});if(w<=stopAt)break}
+  return {path:out,end:w,stall:false}}
+const crossDate=(path,k)=>{for(const p of path)if(p.w<=k)return p.d;return null};
+let FMODE='auto',WHATIF=0;
+function goalW(){const g=+((L._settings||{}).goal);return g>40&&g<200?g:GOAL18}
+function forecast(){
+  const pts=cleanW(),last=pts[pts.length-1],fit=rateFit(pts);
+  const t0=last?last.d:TODAY,now=last?(smoothAt(pts,last.d)??last.w):START;
+  const planRate=Math.max(.2,(tgt(t0)-tgt(add(t0,28)))/4);
+  const span=fit?fit.span:0,n=fit?fit.n:(last?1:0);
+  let src,rate,lo,hi,conf;
+  if(FMODE==='plan'||!fit||span<7||n<4){src='plan';rate=planRate;lo=rate*.8;hi=rate*1.2;conf='Low'}
+  else{const wgt=Math.min(1,(span-7)/14);const obs=Math.max(-1,Math.min(1.5,fit.rate));rate=wgt*obs+(1-wgt)*planRate;
+    const e=Math.max(fit.se*1.0,.12*Math.abs(rate),.08);lo=rate-e*wgt-(1-wgt)*.2*planRate;hi=rate+e*wgt+(1-wgt)*.2*planRate;src=wgt>=1?'trend':'blend';conf=wgt>=1&&n>=12&&fit.se<.25?'High':'Medium'}
+  const stopAt=Math.min(atBMI(25),goalW())-0.01;
+  if(src==='plan')return {pts,last,fit,now,t0,rate,lo,hi,src,conf,n,span,planRate,mid:planPath(now,t0,1,WHATIF,stopAt),slow:planPath(now,t0,.8,WHATIF,stopAt),fast:planPath(now,t0,1.2,WHATIF,stopAt)};
+  const run=r=>simulate(now,t0,r*KPK/7,WHATIF,stopAt);
+  return {pts,last,fit,now,t0,rate,lo,hi,src,conf,n,span,planRate,mid:run(rate),slow:run(Math.min(lo,hi)),fast:run(Math.max(lo,hi))};
 }
-let PACE=null,PACEMODE='trend';
-function renderForecast(){
-  const all=wts(),last=all[all.length-1],tr=trend();
-  const now=last?avg7(last.d):START,from=last?last.d:TODAY;
-  const reliable=tr&&tr.rate!=null&&tr.span>=10;
-  const planRate=(tgt(TODAY)-tgt(add(TODAY,28)))/4;
-  if(PACEMODE==='trend')PACE=reliable?Math.max(0,tr.rate):planRate;
-  else if(PACEMODE==='plan')PACE=planRate;
-  if(PACEMODE==='plan'&&reliable===undefined){}
-  const p=PACE;
-  // offset vs plan: date where the plan curve equals your current average
-  const planAt=v=>{if(v>=97)return FIRST;return planDate(Math.max(72,v))};
-  const off=last?Math.round((pd(planAt(now))-pd(from))/864e5):0; // >0 means you are ahead
-  const usePlan=PACEMODE==='plan'||(PACEMODE==='trend'&&!reliable);
-  const when=k=>{if(last&&now<=k)return 'hit';if(usePlan)return add(planDate(k),-off);if(p<=0.02)return null;return add(from,Math.round((now-k)/p*7))};
-  const wkDiff=(a,b)=>Math.round((pd(a)-pd(b))/864e5/7);
-  const ms=MS.map(m=>{const pdD=planDate(m.k),w=when(m.k),hit=all.find(r=>avg7(r.d)<=m.k);
-    let tag='',cls='';
-    if(w==='hit'){tag='Reached';cls='hit'}
-    else if(!w)tag='Not at this pace';
-    else{const d=wkDiff(w,pdD);tag=d<=-1?`${-d} wk early`:d>=1?`${d} wk late`:'On time';}
-    const tc=w&&w!=='hit'?(wkDiff(w,pdD)<=-1?'e':wkDiff(w,pdD)>=1?'l':''):'';
-    return `<div class="m ${cls}"><div><h4>${esc(m.t)}</h4><span class="w">${m.k} kg · ${esc(m.s)}</span></div><span class="tag ${tc}">${tag}</span>
-    <div class="dates"><div><span>Plan</span>${fmt(pdD,{day:'numeric',month:'short',year:'numeric'})}</div><div><span>${w==='hit'?'Reached':'Forecast'}</span>${w==='hit'?(hit?fmt(hit.d,{day:'numeric',month:'short',year:'numeric'}):'Yes'):w?fmt(w,{day:'numeric',month:'short',year:'numeric'}):'—'}</div></div></div>`}).join('');
-  const msg=!last?'Log your morning weights and your forecast appears here. Until then the dates below are the plan.':
-    !reliable?`Showing what happens if you follow the plan from where you are now${off?` (${Math.abs(Math.round(off/7*10)/10)} wk ${off>0?'ahead':'behind'})`:''}. Your own trend takes over after about 10 days of weigh-ins (you have ${tr?tr.n:0} in the last 4 weeks).`:
-    tr.rate<=0.05?`Your trend over the last ${Math.round(tr.span)} days is flat or up. Check the scale rules: two weeks flat, change nothing; three weeks flat, −100 kcal or +1,500 steps.`:
-    `Your last ${Math.round(tr.span)} days show ${tr.rate.toFixed(2)} kg a week${tr.rate>1?', faster than the 1 kg a week limit':''}. The plan pace right now is ${planRate.toFixed(2)} kg a week.`;
-  const b=BMI(now),pos=Math.max(0,Math.min(100,(b-20)/(36-20)*100));
-  $('fc').innerHTML=`<h3>Forecast</h3><p class="small" style="margin:0">${esc(msg)}</p>
-  <div class="pace"><input type="range" id="paceR" min="0.1" max="1.2" step="0.05" value="${(p||0.1).toFixed(2)}" aria-label="Weekly loss pace"><b>${(p||0).toFixed(2)} kg/wk</b></div>
-  <div class="pbtn"><button data-m="trend" class="${PACEMODE==='trend'?'on':''}">My trend</button><button data-m="plan" class="${PACEMODE==='plan'?'on':''}">Follow the plan</button><button data-m="custom" class="${PACEMODE==='custom'?'on':''}">What if…</button></div>
-  <p class="small">${usePlan?'Plan pace changes phase by phase, slowing as you get lighter. ':''}Drag the slider to try your own pace and see each date move. Forecast starts from your 7-day average of ${now.toFixed(1)} kg.${usePlan?'':' A straight-line pace is a best case: loss usually slows as you get lighter.'}</p>
-  <div class="ms">${msg&&''}${ms}</div>
+let FC=null;
+function renderForecast(partial){
+  const F=FC=forecast(),G=goalW(),wk=(a,b)=>Math.round((pd(a)-pd(b))/864e5/7);
+  const dt=x=>x?fmt(x,{day:'numeric',month:'short',year:'numeric'}):'—',mon=x=>x?fmt(x,{month:'short',year:'numeric'}):'—';
+  const flat=F.src!=='plan'&&F.rate<=0.05;
+  const rng=(a,b)=>{const ma=mon(a),mb=b?mon(b):'later';return ma===mb?`Likely during ${ma}`:`Likely between ${ma} and ${mb}`};
+  const hitG=F.last&&F.now<=G,gd=crossDate(F.mid.path,G),gs=crossDate(F.slow.path,G),gf=crossDate(F.fast.path,G),pg=G>=72.3?planDate(G):null;
+  const diff=gd&&pg?wk(gd,pg):null;
+  const head=hitG?`You've reached ${G} kg`:gd?`${G} kg around ${dt(gd)}`:`${G} kg: not at this pace`;
+  const sub=hitG?'Set a new goal below.':gd?`${rng(gf,gs)}${diff!=null?(diff<=-1?` · ${-diff} wk ahead of plan`:diff>=1?` · ${diff} wk behind plan`:' · on plan'):''}`:
+    F.rate<=0?'Your recent trend is flat or rising, so there is no date to give yet. Two flat weeks: check your logging. Three: −100 kcal a day.':
+    `At this intake the deficit runs out before ${G} kg. Weight levels off near ${F.mid.end.toFixed(1)} kg, so you would need to eat less or move more later on.`;
+  const nW=F.pts.length,basis=F.src==='plan'?`Based on the plan for now: ${nW?nW===1?'you have 1 weigh-in':`you have ${nW} weigh-ins`:'no weigh-ins yet'}${nW>1?' over '+(DN(F.last.d)-DN(F.pts[0].d)+1)+' days':''}. Your own trend starts counting after about two weeks of weigh-ins (the first week's drop is mostly water) and takes over fully a couple of weeks later.`:
+    F.src==='blend'?`Blending your trend (${F.fit.rate.toFixed(2)} kg/wk over ${Math.round(F.span)} days, ${F.n} weigh-ins) with the plan pace (${F.planRate.toFixed(2)} kg/wk). It becomes fully yours after about three weeks of data.`:
+    `Based on your trend: ${F.fit.rate.toFixed(2)} kg a week over the last ${Math.round(F.span)} days (${F.n} weigh-ins)${F.fit.rate>1.5?'. Over 1.5 kg a week is mostly water, so the forecast caps it':''}.`;
+  const goals=[[atBMI(30),'BMI 30'],[GOAL18,'Goal'],[atBMI(25),'BMI 25']];
+  const ms=MS.map(m=>{const hit=F.now<=m.k&&F.last?F.pts.find(r=>(smoothAt(F.pts,r.d)??r.w)<=m.k):null,w=F.now<=m.k&&F.last?'hit':crossDate(F.mid.path,m.k),pdD=planDate(m.k);
+    const dd=w&&w!=='hit'?wk(w,pdD):null,tag=w==='hit'?'Reached':!w?'Not at this pace':dd<=-1?`${-dd} wk early`:dd>=1?`${dd} wk late`:'On time',tc=w==='hit'?'':dd==null?'':dd<=-1?'e':dd>=1?'l':'';
+    return `<div class="m ${w==='hit'?'hit':''}"><div><h4>${esc(m.t)}</h4><span class="w">${m.k} kg · ${esc(m.s)}</span></div><span class="tag ${tc}">${tag}</span>
+    <div class="dates"><div><span>Plan</span>${dt(pdD)}</div><div><span>${w==='hit'?'Reached':'Forecast'}</span>${w==='hit'?(hit?dt(hit.d):'Yes'):w?dt(w):'—'}</div></div></div>`}).join('');
+  const b=BMI(F.now),pos=Math.max(0,Math.min(100,(b-20)/(36-20)*100));
+  const html=`<h3>Forecast</h3>
+  <div class="fg"><span class="lab">When you reach your goal</span><b>${esc(head)}</b><p>${esc(sub)}</p>${hitG||flat?'':`<div class="fck">${[[4,'In 4 weeks'],[12,'In 3 months'],[26,'In 6 months']].map(([n,l])=>{const d=add(F.t0,n*7),p=F.mid.path.find(x=>x.d>=d)||F.mid.path[F.mid.path.length-1];return `<div><span>${l}</span>~${p.w.toFixed(1)} kg</div>`}).join('')}</div>`}${hitG||flat?'':`<span class="cf cf${F.conf}">${F.conf} confidence</span>`}</div>
+  <div class="gsel" role="group" aria-label="Goal weight">${goals.map(([k,l])=>`<button data-g="${k}" class="${Math.abs(G-k)<.05?'on':''}">${l}<small>${k} kg</small></button>`).join('')}<label class="gcus"><span class="lab">Custom</span><input id="goalIn" type="text" inputmode="decimal" placeholder="kg" value="${goals.some(([k])=>Math.abs(G-k)<.05)?'':G}"></label></div>
+  <p class="small" style="margin-top:10px">${esc(basis)}</p>
+  <div class="wif"><div class="wifh"><span class="lab">What if I eat differently?</span><b id="wifV">${WHATIF===0?'As planned':(WHATIF>0?'+':'−')+Math.abs(WHATIF)+' kcal a day'}</b></div>
+  <input type="range" id="wifR" min="-300" max="300" step="25" value="${WHATIF}" aria-label="Calories per day compared with the plan">
+  <div class="wifs"><span>−300 kcal</span><span>Plan</span><span>+300 kcal</span></div></div>
+  <div class="seg" id="fsrc" style="margin:10px 0 0"><button data-m="auto" class="${FMODE==='auto'?'on':''}">My data</button><button data-m="plan" class="${FMODE==='plan'?'on':''}">Plan only</button></div>
+  <div class="ms">${ms}</div>
+  <p class="small">The model starts from your smoothed weight of ${F.now.toFixed(1)} kg and simulates each day. It follows your plan's calorie steps and any diet breaks you've booked, and slows the loss as you get lighter (a lighter body burns about 22 kcal less a day per kg). It runs entirely on your phone, with no internet needed.</p>
   <h3 style="margin-top:16px">BMI now · ${b.toFixed(1)}</h3>
   <div class="bmi"><div class="scale"><i style="background:var(--grn)"></i><i style="background:var(--tan)"></i><i style="background:var(--acc);opacity:.7"></i><i style="background:var(--acc)"></i></div><span class="pin" style="left:${pos}%"></span>
   <div class="lbs"><span>20</span><span>25</span><span>30</span><span>36</span></div></div>
   <p class="small">Based on 170 cm. BMI 25 is ${atBMI(25)} kg, BMI 30 is ${atBMI(30)} kg.</p>`;
-  $('paceR').oninput=e=>{PACEMODE='custom';PACE=+e.target.value;renderForecast();drawChart()};
-  $('fc').querySelector('.pbtn').onclick=e=>{const bt=e.target.closest('button');if(!bt)return;PACEMODE=bt.dataset.m;if(PACEMODE==='custom')PACE=PACE||0.5;renderForecast();drawChart()};
+  if(partial&&$('wifR')){const t=document.createElement('div');t.innerHTML=html;['.fg','.ms'].forEach(q=>$('fc').querySelector(q).replaceWith(t.querySelector(q)));$('wifV').textContent=t.querySelector('#wifV').textContent;return}
+  $('fc').innerHTML=html;
+  $('wifR').oninput=e=>{WHATIF=+e.target.value;renderForecast(true);drawChart()};
+  $('fsrc').onclick=e=>{const bt=e.target.closest('button');if(!bt)return;FMODE=bt.dataset.m;renderForecast();drawChart()};
+  $('fc').querySelector('.gsel').onclick=e=>{const bt=e.target.closest('button');if(!bt)return;setGoal(+bt.dataset.g)};
+  $('goalIn').onchange=e=>{const v=num(e.target.value);if(v>40&&v<200)setGoal(Math.round(v*10)/10);else if(e.target.value.trim()==='')setGoal(GOAL18)};
 }
+function setGoal(g){L._settings=Object.assign({},L._settings||{},{d:'_settings',goal:g});save('_settings');renderForecast();drawChart();renderWeek&&0}
 function drawChart(){
   const svg=$('chart'),W=svg.clientWidth||600,H=260,pl=36,pr=10,pt=10,pb=26;
   const all=wts();
@@ -788,9 +833,9 @@ function drawChart(){
   else{const back=Math.round(RNG*0.4);x0=add(TODAY,-back);x1=add(x0,RNG);
     if(x0<FIRST){x0=FIRST;x1=add(FIRST,RNG)}
     if(x1>LAST){x1=LAST;x0=add(LAST,-RNG);if(x0<FIRST)x0=FIRST}}
-  const pts=all.filter(r=>r.d>=x0&&r.d<=x1);
+  const F=FC||forecast(),cpts=F.pts,pts=all.filter(r=>r.d>=x0&&r.d<=x1);
   const days=(pd(x1)-pd(x0))/864e5;
-  const ys=[tgt(x0),tgt(x1),...pts.map(r=>r.w)];
+  const fpath=F.mid.path.filter(p=>p.d<=x1),ys=[tgt(x0),tgt(x1),...cpts.filter(r=>r.d>=x0&&r.d<=x1).map(r=>r.w),...fpath.filter(p=>p.d>=x0).map(p=>p.w)];
   let lo=Math.floor(Math.min(...ys)-1),hi=Math.ceil(Math.max(...ys)+1);
   const X=d=>pl+(pd(d)-pd(x0))/864e5/days*(W-pl-pr),Y=v=>pt+(hi-v)/(hi-lo)*(H-pt-pb);
   let g='';const step=hi-lo>12?4:hi-lo>6?2:1;
@@ -810,12 +855,27 @@ function drawChart(){
   g+=`<path d="${tp}" fill="none" stroke="var(--mute)" stroke-width="2" stroke-dasharray="6 4"/>`;
   // today
   if(TODAY>=x0&&TODAY<=x1)g+=`<line x1="${X(TODAY)}" x2="${X(TODAY)}" y1="${pt}" y2="${H-pb}" stroke="var(--acc)" stroke-width="1"/><text x="${X(TODAY)+4}" y="${pt+10}" font-size="11" fill="var(--acc)" font-weight="700">Today</text>`;
-  g+=pts.map(r=>`<circle cx="${X(r.d)}" cy="${Y(r.w)}" r="${RNG>=182?2:3}" fill="var(--ink)" opacity=".55"/>`).join('');
-  if(pts.length>1)g+=`<path d="${pts.map((r,i)=>(i?'L':'M')+X(r.d).toFixed(1)+' '+Y(avg7(r.d)).toFixed(1)).join('')}" fill="none" stroke="var(--acc)" stroke-width="3" stroke-linejoin="round"/>`;
-  {const L2=all[all.length-1];if(L2&&PACE>0.02){const a0=avg7(L2.d);let pp='',e=Math.min(pd(x1),pd(LAST));for(let dd=L2.d;pd(dd)<=e;dd=add(dd,7)){const v=a0-PACE*((pd(dd)-pd(L2.d))/864e5/7);if(v<lo)break;pp+=(pp?'L':'M')+X(dd).toFixed(1)+' '+Y(v).toFixed(1)}if(pp)g+=`<path d="${pp}" fill="none" stroke="var(--grn)" stroke-width="2.5" stroke-dasharray="2 5" stroke-linecap="round"/>`}}
+  // forecast: likely range band, then the line (starts at your last weigh-in so nothing floats)
+  const P=(p)=>X(p.d).toFixed(1)+' '+Y(Math.max(lo,p.w)).toFixed(1);
+  const Lw=cpts[cpts.length-1];
+  const ease=a=>a.map(p=>{if(!Lw)return p;const k=Math.min(1,(DN(p.d)-DN(Lw.d))/7);return {d:p.d,w:Lw.w*(1-k)+p.w*k}});
+  if(F.last){const inW=a=>ease(a).filter(p=>p.d>=x0&&p.d<=x1),fa=inW(F.fast.path),sl=inW(F.slow.path);
+    if(fa.length>1&&sl.length>1)g+=`<path d="M${fa.map(P).join('L')}L${sl.slice().reverse().map(P).join('L')}Z" fill="var(--grn)" opacity=".18"/>`;
+    const m2=inW(F.mid.path);
+    if(m2.length>1){g+=`<path d="M${m2.map(P).join('L')}" fill="none" stroke="var(--grn)" stroke-width="2.5" stroke-dasharray="1 5" stroke-linecap="round"/>`;
+      const e=m2[m2.length-1],ex=X(e.d);g+=`<circle cx="${ex.toFixed(1)}" cy="${Y(Math.max(lo,e.w)).toFixed(1)}" r="3.5" fill="var(--grn)"/><text x="${(ex-6).toFixed(1)}" y="${(Y(Math.max(lo,e.w))-9).toFixed(1)}" text-anchor="end" font-size="12" font-weight="700" fill="var(--grn)" stroke="var(--card)" stroke-width="4" paint-order="stroke">~${e.w.toFixed(1)} kg</text>`}
+    // goal line and the day you cross it, when it is in view
+    const G=goalW();if(G>lo&&G<hi){g+=`<line x1="${pl}" x2="${W-pr}" y1="${Y(G).toFixed(1)}" y2="${Y(G).toFixed(1)}" stroke="var(--tan)" stroke-width="1.5" stroke-dasharray="4 4"/><text x="${pl+4}" y="${(Y(G)-5).toFixed(1)}" font-size="11" font-weight="700" fill="var(--tan)" stroke="var(--card)" stroke-width="4" paint-order="stroke">Goal ${G} kg</text>`;
+      const gd=crossDate(F.mid.path,G);if(gd&&gd>=x0&&gd<=x1)g+=`<circle cx="${X(gd).toFixed(1)}" cy="${Y(G).toFixed(1)}" r="5" fill="var(--tan)" stroke="var(--card)" stroke-width="2"/>`}}
+  // your weigh-ins: one line through every reading, small dots sitting inside it
+  const keep=new Set(cpts.map(r=>r.d)),vis=cpts.filter(r=>r.d>=x0&&r.d<=x1);
+  if(vis.length>1)g+=`<path d="M${vis.map(r=>X(r.d).toFixed(1)+' '+Y(r.w).toFixed(1)).join('L')}" fill="none" stroke="var(--acc)" stroke-width="${RNG>=182?2.5:4}" stroke-linejoin="round" stroke-linecap="round"/>`;
+  const rr=RNG>=182?1:1.7;
+  g+=pts.map(r=>keep.has(r.d)?`<circle cx="${X(r.d).toFixed(1)}" cy="${Y(r.w).toFixed(1)}" r="${vis.length>1?rr:4}" fill="${vis.length>1?'#1C1C1A':'var(--acc)'}"/>`:`<circle cx="${X(r.d).toFixed(1)}" cy="${Y(Math.min(hi-.3,r.w)).toFixed(1)}" r="3" fill="none" stroke="var(--acc)" stroke-width="1.5"><title>Looks like a typo, left out</title></circle>`).join('');
   if(!pts.length)g+=`<text x="${(W+pl)/2}" y="${H/2}" text-anchor="middle" font-size="14" fill="var(--mute)">Your weigh-ins will appear here</text>`;
   svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.innerHTML=g;
 }
+if('serviceWorker' in navigator&&/github\.io$/.test(location.hostname))navigator.serviceWorker.register('sw.js').catch(()=>{});
 const ro=new ResizeObserver(()=>{if(VIEW==='weight')drawChart()});ro.observe($('chart'));
 
 // ---------- phase ----------
@@ -860,9 +920,10 @@ ${RULES.blocks.map(([a,b,c])=>`<div class="rb"><h3>${a}</h3><p class="s">${b}</p
 
 
 // ---------- backup ----------
-const KEYRX=/^(\d{4}-\d{2}-\d{2}|_checks|_custom|_breaks)$/;
+const KEYRX=/^(\d{4}-\d{2}-\d{2}|_checks|_custom|_breaks|_settings)$/;
 function cleanRec(k,r){
   if(!r||typeof r!=='object')return null;
+  if(k==='_settings'){const g=+r.goal;return g>40&&g<200?{d:k,u:+r.u||0,goal:Math.round(g*10)/10}:null}
   if(k==='_custom'||k==='_breaks'){const items=(Array.isArray(r.items)?r.items:[]).filter(x=>x&&DRX.test(x.a)&&DRX.test(x.b)&&x.a<=x.b).slice(0,200).map(x=>{const o={id:String(x.id||('i'+Math.random().toString(36).slice(2,8))).slice(0,24),a:x.a,b:x.b};if(k==='_custom')o.l=String(x.l||'No gym').slice(0,30);return o});const out={d:k,u:+r.u||0,items};if(k==='_custom'&&(r.v|0)>=2)out.v=2;return out}
   if(k==='_checks'){const o={d:'_checks',u:+r.u||0};for(const x in r)if(/^ck\d+-\d+$/.test(x))o[x]=r[x]?1:0;return o}
   const o={d:k,u:Number.isFinite(+r.u)?+r.u:0};
